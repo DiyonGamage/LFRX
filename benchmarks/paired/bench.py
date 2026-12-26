@@ -214,6 +214,8 @@ def run_one(client, name, clients, out, ecc=False):
                 "--auto",
                 "--verify",
                 VERIFY,
+                "--model",
+                "deepseek-v4.1-flash-free",
                 "--steps",
                 "30",
                 "--repairs",

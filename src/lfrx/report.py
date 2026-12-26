@@ -65,8 +65,8 @@ table{width:100%;font:14px/1.7 monospace;text-align:left}td,th{white-space:nowra
 <details><summary>Model calls · {len(reqs)} requests · {record.get("format_errors", 0)} format errors</summary>
 <div class="scroll"><table><thead><tr><th>#</th><th>Type</th><th>Input bytes</th><th>Output bytes</th><th>Elapsed</th><th>Parse result</th></tr></thead><tbody>{rows}</tbody></table>
 <small>UTF-8 text sizes exclude transport overhead. Accepted means the reply was parsed. Review the verification results below.</small></div></details>
-{verification}<h2>Activity</h2>{events}<footer>LFRX {record["lfrx"]} · mini-SWE-agent {record["mini_swe_agent"]} · OpenCode ·
-{escape(record["model"]["id"])} · max requested<br>Review this report for private data before sharing.</footer>
+{verification}<h2>Activity</h2>{events}<footer>LFRX {record["lfrx"]} · mini-SWE-agent {record["mini_swe_agent"]} · {escape(record["model"].get("providerID", "unknown"))} ·
+{escape(record["model"]["id"])}{" · max requested" if record["model"].get("variant") == "max" else ""}<br>Review this report for private data before sharing.</footer>
 </body></html>"""
     )
 

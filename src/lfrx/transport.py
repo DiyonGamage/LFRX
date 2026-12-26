@@ -125,7 +125,7 @@ class Transport:
         try:
             with (
                 console.status(
-                    f"  DeepSeek  ·  {self.calls + 1}/{self.limit}",
+                    f"  {getattr(self.generate, 'model', {}).get('id', 'AI')}  ·  {self.calls + 1}/{self.limit}",
                     spinner_style=ORANGE,
                 )
                 if console.is_terminal

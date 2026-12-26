@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from . import __version__, opencode, report, worktree
+from . import __version__, local, opencode, report, worktree
 from .common import DIM, MINT, ORANGE, Stop, console, heading, scrub
 from .runner import Run
 from .shell import Shell, find_bash, run_command
@@ -24,7 +24,14 @@ def source_path(value):
 def parser():
     app = argparse.ArgumentParser(
         prog="lfrx",
-        description="Run mini-SWE-agent on a repository with OpenCode DeepSeek Flash Free.",
+        description="Run mini-SWE-agent on a repository with free OpenCode models or offline Qwen.",
+    )
+    provider = app.add_mutually_exclusive_group()
+    provider.add_argument(
+        "--local", action="store_true", help="use bundled Qwen on CPU without a cloud account"
+    )
+    provider.add_argument(
+        "--model", type=source_path, metavar="ID", help="pin a free OpenCode model from --catalog"
     )
     app.add_argument("task", nargs="?", help="issue or change request")
     app.add_argument(
@@ -140,37 +147,46 @@ def diagnose(bash, root):
     console.print("  ✓  mini-SWE-agent ready   ·   use --check to test free access", style=MINT)
 
 
+def connect(args, root):
+    if args.local:
+        return local.server(root)
+    if args.model:
+        return opencode.server(root, args.model)
+    return opencode.server(root)
+
+
 def execute(args, root):
     repo = args.repo.resolve()
     if not repo.is_dir():
         raise Stop("Repository directory does not exist.")
     heading(
         f"v{__version__}     mini-SWE-agent",
-        "OpenCode   /   DeepSeek V4.1 Flash Free   /   max requested",
+        "Local Qwen2.5 Coder 1.5B   /   CPU   /   offline inference"
+        if args.local
+        else "OpenCode   /   free models only   /   " + scrub(args.model or "DeepSeek preferred"),
     )
-    bash = find_bash()
     if args.doctor:
-        diagnose(bash, root)
+        diagnose(find_bash(), root)
         return 0
     if args.catalog:
         with opencode.private_server(root) as (http, base):
-            item = opencode.catalog(http, base)
-            window = opencode.budget(item)
-            limits = item["limit"]
-            console.print(
-                "  ✓  opencode/" + opencode.FREE + "   ·   zero rates   ·   max available",
-                style=MINT,
-            )
-            console.print(
-                f"  Context  {limits['context']:,}    Output  {limits['output']:,}    LFRX budget  {window:,}"
-            )
-            console.print("  Inference skipped. Free quota has not been tested.", style=DIM)
+            for name, item in opencode.free_models(http, base, args.model).items():
+                _, ref = opencode.select({name: item})
+                variant = ref.get("variant", "default")
+                console.print(
+                    f"  {name}   ·   zero rates   ·   {variant}   ·   budget {opencode.budget(item):,}",
+                    style=MINT,
+                )
+            console.print("  Inference skipped. Use --check to test access.", style=DIM)
         return 0
     if args.check:
-        with opencode.server(root) as generate:
+        with connect(args, root) as generate:
             answer = generate("Reply with only the word READY.")
-            console.print("  ✓  Live response received   ·   " + scrub(answer)[:80], style=MINT)
+            if answer.strip().strip(".!").upper() != "READY":
+                raise Stop("Model responded but did not return READY. Check failed.")
+            console.print("  ✓  Live response received   ·   READY", style=MINT)
         return 0
+    bash = find_bash()
     if args.interactive:
         if not sys.stdin.isatty():
             raise Stop("Interactive mode requires a terminal.")
@@ -197,7 +213,9 @@ def execute(args, root):
         style=ORANGE if args.auto else DIM,
     )
     console.print(
-        "  Commands run here. OpenCode receives the task, selected source and command output.",
+        "  Inference runs locally. Approved commands can still access the network."
+        if args.local
+        else "  Commands run here. OpenCode receives the task, selected source and command output.",
         style=DIM,
     )
     if not args.auto and not sys.stdin.isatty():
@@ -228,7 +246,7 @@ def execute(args, root):
         protect=args.protect,
     )
     try:
-        with opencode.server(root) as generate:
+        with connect(args, root) as generate:
             if args.worktree:
                 shell.repo = worktree.create(repo, args.worktree, bash)
                 console.print("  Working in " + scrub(shell.repo), style=MINT)
@@ -257,6 +275,8 @@ def main(argv=None):
         args.task_file or args.doctor or args.catalog or args.check or args.interactive
     ):
         app.error("choose a single task, --task-file, --doctor, --catalog or --check")
+    if args.local and (args.catalog or args.doctor):
+        app.error("use --local --check to test local inference")
     if len(args.references) > 4:
         app.error("use --include for up to four related source files")
     if args.interactive and args.auto:
@@ -279,6 +299,9 @@ def main(argv=None):
         return 130
     except opencode.Quota as exc:
         console.print("  " + scrub(exc), style=ORANGE)
+        console.print(
+            "  Run LFRX.exe --local or choose Local AI in Start LFRX.cmd to work offline.", style=MINT
+        )
         return 3
     except (
         Stop,

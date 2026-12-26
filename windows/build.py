@@ -33,6 +33,30 @@ def download(file, url, expected, algorithm):
     return file
 
 
+def bundle_local(runtime, cache):
+    engine = download(
+        cache / "llama.zip",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13689/llama-b13689-bin-win-cpu-x64.zip",
+        "31a6fbf02585597785f319d1b2a2a28e23af658fb9e9bd67637d7ce36463ed03",
+        "sha256",
+    )
+    weights = download(
+        cache / "qwen.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/f86cb2c1fa58255f8052cc32aeede1b7482d4361/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+        "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046",
+        "sha256",
+    )
+    local = runtime / "local"
+    local.mkdir()
+    with zipfile.ZipFile(engine) as archive:
+        for name in archive.namelist():
+            if name.endswith(".dll") or name in ("llama-completion.exe", "LICENSE-LLVM-OpenMP"):
+                archive.extract(name, local)
+    for name in ("llama.cpp.LICENSE", "Qwen.LICENSE"):
+        shutil.copyfile(WINDOWS / name, local / name)
+    shutil.copyfile(weights, local / "qwen.gguf")
+
+
 def build(dest, cache, zig):
     app = dest / "LFRX"
     if app.exists():
@@ -41,6 +65,7 @@ def build(dest, cache, zig):
     oc = download(cache / "opencode.tgz", OC_URL, OC_SHA, "sha512")
     runtime = app / "runtime"
     runtime.mkdir(parents=True)
+    bundle_local(runtime, cache)
     with zipfile.ZipFile(py) as archive:
         archive.extractall(runtime)
     (runtime / "python314._pth").write_text("python314.zip\n.\nLib/site-packages\n", encoding="ascii")
@@ -104,7 +129,13 @@ def build(dest, cache, zig):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for file in sorted(app.rglob("*")):
             if file.is_file():
-                archive.write(file, file.relative_to(dest))
+                archive.write(
+                    file,
+                    file.relative_to(dest),
+                    compress_type=zipfile.ZIP_STORED
+                    if file.suffix == ".gguf"
+                    else zipfile.ZIP_DEFLATED,
+                )
     with path.open("rb") as data:
         digest = hashlib.file_digest(data, "sha256").hexdigest()
     path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")

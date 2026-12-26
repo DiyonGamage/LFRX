@@ -12,13 +12,14 @@ FREE = {
     "id": oc.FREE,
     "modelID": oc.FREE,
     "enabled": True,
+    "limit": {"context": 200000, "output": 32000},
     "cost": [{"input": 0, "output": 0, "cache": {"read": 0, "write": 0}}],
     "variants": [{"id": "max", "settings": {"reasoningEffort": "max"}}],
 }
 
 
-def response(status=200, **data):
-    res = Mock(status_code=status)
+def response(http_status=200, **data):
+    res = Mock(status_code=http_status)
     res.json.return_value = data
     return res
 
@@ -153,3 +154,66 @@ def test_catalog_without_generation(monkeypatch):
     http.post.assert_not_called()
     with oc.server(None) as generate:
         assert generate.context_window == 160000
+
+
+def test_free_discovery_recovers_timeout_empty_and_unavailable(monkeypatch):
+    http = Mock()
+    http.get.side_effect = [requests.Timeout(), response(503), response(data=[]), response(data=[FREE])]
+    monkeypatch.setattr(oc.time, "sleep", lambda _: None)
+    assert oc.free_models(http, "base") == {oc.FREE: FREE}
+    assert http.get.call_count == 4
+    http.post.assert_not_called()
+
+
+def test_free_discovery_bound(monkeypatch):
+    http = Mock()
+    http.get.return_value = response(data=[])
+    monkeypatch.setattr(oc.time, "monotonic", iter([0, 1, 91]).__next__)
+    with pytest.raises(Stop, match="90 seconds"):
+        oc.free_models(http, "base")
+
+
+def test_alternates_strict_selection_and_pricing():
+    http = Mock()
+    other = FREE | dict(id="other-free", modelID="other-free", variants=[])
+    paid = other | dict(id="paid-free", modelID="paid-free", cost=[{"input": 0, "output": 3}])
+    disabled = FREE | dict(enabled=False)
+    http.get.return_value = response(data=[paid, disabled, other])
+    choices = oc.free_models(http, "base")
+    assert list(choices) == ["other-free"]
+    assert oc.select(choices)[1] == {"id": "other-free", "providerID": "opencode"}
+    assert oc.select({**choices, oc.FREE: FREE})[1] == oc.MODEL
+    with pytest.raises(Stop, match="unavailable"):
+        oc.free_models(http, "base", oc.FREE)
+    with pytest.raises(Stop, match="unavailable"):
+        oc.free_models(http, "base", "paid-free")
+
+
+def test_auto_uses_default_if_max_removed():
+    choices = {oc.FREE: FREE | dict(variants=[])}
+    assert "variant" not in oc.select(choices)[1]
+    with pytest.raises(Stop, match="Max"):
+        oc.select(choices, oc.FREE)
+
+
+def test_catalog_never_retries_quota():
+    http = Mock()
+    http.get.return_value = response(429, retryAfterMs=90000)
+    with pytest.raises(oc.Quota):
+        oc.free_models(http, "base")
+    assert http.get.call_count == 1
+
+
+def test_pinned_generator_does_not_switch_models_on_quota(monkeypatch):
+    import contextlib
+
+    http = Mock()
+    http.get.return_value = response(data=[FREE, FREE | dict(id="mimo-free", modelID="mimo-free")])
+    http.post.return_value = response(200, type="provider.free-limit", status=429)
+    monkeypatch.setattr(oc, "private_server", lambda _: contextlib.nullcontext((http, "base")))
+    with oc.server(None, "mimo-free") as generate:
+        with pytest.raises(oc.Quota):
+            generate("hi")
+        assert generate.model == {"id": "mimo-free", "providerID": "opencode"}
+        assert http.post.call_args.kwargs["json"]["model"] == generate.model
+        assert http.post.call_count == 1

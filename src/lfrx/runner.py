@@ -11,7 +11,6 @@ from minisweagent.config import builtin_config_dir
 from . import __version__
 from .common import MINT, Stop, console, scrub
 from .focus import Focus, infer, load_source, normalize, safe_source
-from .opencode import MODEL
 from .shell import Shell
 from .transport import Transport
 
@@ -37,6 +36,7 @@ class Run:
     ecc: bool = False
     protect: list[str] = field(default_factory=list)
     metrics: list = field(default_factory=list)
+    model_ref: dict = field(default_factory=lambda: {"id": "unavailable", "providerID": "none"})
     status: str = "Stopped"
     calls: int = 0
     seconds: float = 0
@@ -44,6 +44,7 @@ class Run:
     started: float = field(default_factory=time.monotonic)
 
     def solve(self, generate):
+        self.model_ref = getattr(generate, "model", {"id": "custom", "providerID": "custom"})
         conf = yaml.safe_load((builtin_config_dir / "mini_textbased.yaml").read_text(encoding="utf-8"))
         task = self.task
         if self.ecc:
@@ -132,7 +133,7 @@ class Run:
             "summaries": sum(m["kind"] == "summary" for m in self.metrics),
             "lfrx": __version__,
             "mini_swe_agent": mini_version,
-            "model": MODEL,
+            "model": self.model_ref,
             "task": scrub(self.task),
             "status": self.status,
             "detail": scrub(self.detail),

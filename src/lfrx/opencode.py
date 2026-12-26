@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import requests
 
-from .common import Stop, scrub
+from .common import DIM, MINT, Stop, console, scrub
 
 FREE = "deepseek-v4.1-flash-free"
 MODEL = {"id": FREE, "providerID": "opencode", "variant": "max"}
@@ -48,13 +49,16 @@ def zero(value):
     return type(value) in (int, float) and value == 0
 
 
-def check_free(item):
+def check_free(item, name=FREE, *, require_max=True):
     rates = item.get("cost")
     if (
         item.get("providerID") != MODEL["providerID"]
-        or item.get("id") != FREE
-        or item.get("modelID") != FREE
+        or item.get("id") != name
+        or item.get("modelID") != name
         or item.get("enabled") is not True
+        or item.get("type", "chat") != "chat"
+        or not isinstance(name, str)
+        or not (name == "big-pickle" or re.fullmatch(r"[a-z0-9][a-z0-9.-]*-free", name))
         or not isinstance(rates, list)
         or not rates
         or any(
@@ -66,13 +70,16 @@ def check_free(item):
             for rate in rates
         )
     ):
-        raise Stop("DeepSeek Flash Free is disabled or zero pricing could not be verified.")
-    if not isinstance(item.get("variants"), list) or not any(
-        isinstance(v, dict)
-        and v.get("id") == "max"
-        and isinstance(v.get("settings"), dict)
-        and v["settings"].get("reasoningEffort") == "max"
-        for v in (item.get("variants") or [])
+        raise Stop("Model disabled or free pricing could not be verified.")
+    if require_max and (
+        not isinstance(item.get("variants"), list)
+        or not any(
+            isinstance(v, dict)
+            and v.get("id") == "max"
+            and isinstance(v.get("settings"), dict)
+            and v["settings"].get("reasoningEffort") == "max"
+            for v in (item.get("variants") or [])
+        )
     ):
         raise Stop("Max reasoning is unavailable for this model.")
 
@@ -86,9 +93,14 @@ def reply(response):
         if response.status_code == 429:
             raise Quota("OpenCode usage limit reached (429). Try later.") from None
         raise Stop(f"Unexpected OpenCode response (HTTP {response.status_code}). Check OpenCode v2.")
-    if response.status_code != 200 or data.get("_tag"):
+    if response.status_code != 200 or data.get("_tag") or data.get("type") == "provider.free-limit":
         status = data.get("status", response.status_code)
-        if response.status_code == 429 or str(status) == "429" or data.get("reason") == "rate_limit":
+        if (
+            response.status_code == 429
+            or str(status) == "429"
+            or data.get("reason") == "rate_limit"
+            or data.get("type") == "provider.free-limit"
+        ):
             ms = data.get("retryAfterMs")
             hint = (
                 f" Retry in about {max(1, round(ms / 60000))} min."
@@ -100,25 +112,62 @@ def reply(response):
     return data
 
 
-def catalog(http, base):
-    deadline = time.monotonic() + 35
+def free_models(http, base, wanted=None):
+    """Wait for OpenCode to hydrate the catalog. Never retry a quota response."""
+    deadline = time.monotonic() + 90
     while True:
-        models = reply(http.get(base + "/api/model", timeout=20, allow_redirects=False)).get("data")
+        try:
+            remaining = max(1, deadline - time.monotonic())
+            response = http.get(base + "/api/model", timeout=min(45, remaining), allow_redirects=False)
+            if response.status_code == 503:
+                models = []
+            else:
+                models = reply(response).get("data")
+        except requests.Timeout:
+            models = []
         if not isinstance(models, list):
             raise Stop("Invalid OpenCode catalog.")
+        choices = {}
         for item in models:
-            if (
-                isinstance(item, dict)
-                and item.get("providerID") == "opencode"
-                and item.get("id") == FREE
-            ):
-                check_free(item)
-                return item
+            if not isinstance(item, dict) or item.get("providerID") != "opencode":
+                continue
+            name = item.get("id")
+            try:
+                check_free(item, name, require_max=False)
+                budget(item)
+            except Stop:
+                continue
+            choices[name] = item
+        if choices:
+            if wanted and wanted not in choices:
+                raise Stop("Requested free model unavailable. See --catalog or use --local.")
+            return choices
         if time.monotonic() >= deadline:
             raise Stop(
-                "DeepSeek Flash Free is missing from the OpenCode catalog. No fallback selected."
+                "OpenCode did not load any usable free models in 90 seconds. Check your connection or use --local."
             )
         time.sleep(1)
+
+
+def select(choices, name=None):
+    if name:
+        item = choices[name]
+    else:
+        item = choices.get(FREE) or next(iter(choices.values()))
+    ref = {"providerID": "opencode", "id": item["id"]}
+    if item["id"] == FREE:
+        try:
+            check_free(item)
+        except Stop:
+            if name:
+                raise
+        else:
+            ref["variant"] = "max"
+    return item, ref
+
+
+def catalog(http, base):
+    return select(free_models(http, base, FREE), FREE)[0]
 
 
 def generate_text(http, base, ref, prompt, deadline):
@@ -225,13 +274,24 @@ def budget(item):
 
 
 @contextlib.contextmanager
-def server(folder):
+def server(folder, name=None):
     with private_server(folder) as (http, base):
-        window = budget(catalog(http, base))
-        until = time.monotonic() + 35
+        console.print("  Loading free models from OpenCode…", style=DIM)
+        item, ref = select(free_models(http, base, name), name)
+        window = budget(item)
+        console.print(
+            f"  OpenCode / {ref['id']} / {ref.get('variant', 'default')} · zero rates", style=MINT
+        )
+        ready = False
 
         def generate(prompt):
-            return generate_text(http, base, MODEL, prompt, until)
+            nonlocal ready
+            # Approval prompts can outlive the startup window.
+            until = 0 if ready else time.monotonic() + 45
+            text = generate_text(http, base, ref, prompt, until)
+            ready = True
+            return text
 
+        generate.model = ref
         generate.context_window = window
         yield generate
