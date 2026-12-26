@@ -67,3 +67,23 @@ def test_local_run_report(tmp_path, monkeypatch):
     record = json.loads(Path(path).read_text())
     assert record["model"] == local.MODEL
     assert "max requested" not in report.html(record)
+
+
+def test_local_crash_discards_output_and_restarts_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "installation", lambda: (tmp_path / "engine", tmp_path / "weights"))
+    monkeypatch.setattr(local.os, "cpu_count", lambda: 4)
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(args[args.index("-t") + 1])
+        if len(seen) != 2:
+            return SimpleNamespace(returncode=0xC0000374, stdout=b"untrusted partial result")
+        return SimpleNamespace(returncode=0, stdout=b"clean answer")
+
+    monkeypatch.setattr(local.subprocess, "run", run)
+    with local.server(tmp_path) as generate:
+        assert generate("hello") == "clean answer"
+        with pytest.raises(Stop, match="exited"):
+            generate("second call")
+    assert seen == ["2", "1", "1"]
+    assert not (tmp_path / "prompt.txt").exists()

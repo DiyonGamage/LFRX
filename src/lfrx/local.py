@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .common import Stop
+from .common import ORANGE, Stop, console
 
 MODEL = {"providerID": "local", "id": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M"}
 
@@ -27,46 +27,55 @@ def server(folder):
     threads = str(min(8, max(1, (os.cpu_count() or 4) // 2)))
     source = folder / "prompt.txt"
 
+    def invoke(threads):
+        return subprocess.run(
+            [
+                engine,
+                "-m",
+                weights,
+                "-f",
+                source,
+                "--offline",
+                "--no-escape",
+                "--no-display-prompt",
+                "--conversation",
+                "--single-turn",
+                "--simple-io",
+                "--no-warmup",
+                "--no-context-shift",
+                "--color",
+                "off",
+                "--temp",
+                "0",
+                "-c",
+                "16384",
+                "-n",
+                "4096",
+                "-t",
+                threads,
+                "-tb",
+                threads,
+            ],
+            cwd=folder,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=900,
+            env={k: v for k, v in os.environ.items() if not k.upper().startswith(("LLAMA_", "GGML_"))},
+        )
+
     def generate(prompt):
+        nonlocal threads
         # Pass the prompt as data, never on the command line or via a shell.
         source.write_bytes(prompt.encode("utf-8"))
         try:
-            result = subprocess.run(
-                [
-                    engine,
-                    "-m",
-                    weights,
-                    "-f",
-                    source,
-                    "--offline",
-                    "--no-escape",
-                    "--no-display-prompt",
-                    "--conversation",
-                    "--single-turn",
-                    "--simple-io",
-                    "--no-warmup",
-                    "--no-context-shift",
-                    "--color",
-                    "off",
-                    "--temp",
-                    "0",
-                    "-c",
-                    "16384",
-                    "-n",
-                    "4096",
-                    "-t",
-                    threads,
-                    "-tb",
-                    threads,
-                ],
-                cwd=folder,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=900,
-                env={
-                    k: v for k, v in os.environ.items() if not k.upper().startswith(("LLAMA_", "GGML_"))
-                },
-            )
+            result = invoke(threads)
+            if result.returncode == 0xC0000374 and threads != "1":
+                # Discard the crashed worker's entire output. No action has been parsed yet.
+                threads = "1"
+                console.print(
+                    "  Local engine stopped. Restarting once with one CPU thread.", style=ORANGE
+                )
+                result = invoke(threads)
         finally:
             source.unlink(missing_ok=True)
         if result.returncode:
