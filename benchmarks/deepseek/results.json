@@ -1,0 +1,29 @@
+{
+  "model": "opencode/deepseek-v4.1-flash-free#max",
+  "lfrx_ecc": false,
+  "seconds_per_run": 180,
+  "comparable_tasks": [],
+  "note": "OpenCode was rate limited on its first issue. LFRX did not start. No completed pairs and no coding scores.",
+  "runs": [
+    {
+      "task": "ranges",
+      "client": "OpenCode",
+      "status": "Quota blocked",
+      "seconds": 8.87,
+      "public": null,
+      "hidden": null,
+      "exit_code": 1
+    }
+  ],
+  "provider": {
+    "type": "provider.free-limit",
+    "status": 429,
+    "retryAfterMs": 4490000,
+    "response_time_utc": "2026-12-26T04:59:08+00:00",
+    "suggested_retry_utc": "2026-12-26T06:13:58+00:00"
+  },
+  "clients": {
+    "opencode": "2.6.7",
+    "lfrx": "1.1.0"
+  }
+}

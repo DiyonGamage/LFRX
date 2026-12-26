@@ -1,0 +1,47 @@
+{
+  "id": "deepseek-v4.1-flash-free",
+  "providerID": "opencode",
+  "modelID": "deepseek-v4.1-flash-free",
+  "enabled": true,
+  "cost": [
+    {
+      "input": 0,
+      "output": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    }
+  ],
+  "variants": [
+    {
+      "id": "low",
+      "settings": {
+        "reasoningEffort": "low"
+      }
+    },
+    {
+      "id": "high",
+      "settings": {
+        "reasoningEffort": "high"
+      }
+    },
+    {
+      "id": "max",
+      "settings": {
+        "reasoningEffort": "max"
+      }
+    }
+  ],
+  "limit": {
+    "context": 200000,
+    "output": 32000
+  },
+  "checked_at": "2026-12-26T05:00:13+00:00",
+  "lfrx_budget": 160000,
+  "requested": {
+    "id": "deepseek-v4.1-flash-free",
+    "providerID": "opencode",
+    "variant": "max"
+  }
+}

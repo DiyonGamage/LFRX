@@ -1,0 +1,31 @@
+LFRX  /  WINDOWS x64
+====================
+
+1. Extract the entire ZIP into a folder you trust. Leave runtime next to LFRX.exe.
+2. Install Git for Windows if needed. Restart your terminal afterward.
+   winget install --id Git.Git --exact --source winget
+3. Double-click Start LFRX.cmd to select a project and enter your task.
+   Or open this folder in PowerShell and run
+
+   .\LFRX.exe --doctor
+   .\LFRX.exe --catalog
+   .\LFRX.exe --check
+   .\LFRX.exe -C C:\src\project "Fix the failing test" --verify "npm test"
+
+--doctor checks local dependencies. --catalog checks availability and pricing.
+--check uses one live request. Add --ecc for a baseline and model review.
+Use --focus src/file.py with --verify to edit one file and inspect its diff.
+Repeat --verify to require several checks. See README.md for examples.
+Bring the tools for your project (e.g. Node for npm or Python for pytest).
+Use your regular OpenCode account and limits. 429 means wait for recovery.
+DeepSeek availability, free access and max reasoning depend on OpenCode.
+
+Review each command. Commands run as your user on this computer.
+OpenCode receives the task, selected files and command output for inference.
+Use a clean branch and inspect the resulting changes before keeping them.
+Read README.md and SECURITY.md for usage, privacy and troubleshooting.
+
+Bundled software includes CPython (runtime/LICENSE.txt), OpenCode
+(OpenCode.LICENSE), mini-SWE-agent and other Python packages (license
+files and metadata under runtime/Lib/site-packages). LFRX uses the MIT
+license. This independent build is unsigned.

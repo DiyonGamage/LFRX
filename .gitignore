@@ -1,0 +1,15 @@
+*.py[cod]
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.env
+.env.*
+.zig/
+.downloads/
+build/
+dist/
+reports/
+release check/
+benchmarks/paired/run-*/

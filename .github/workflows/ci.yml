@@ -1,0 +1,40 @@
+name: LFRX
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked --python 3.12
+      - run: uv run --locked ruff check src tests tools windows
+      - run: uv run --locked ruff format --check src tests tools windows
+      - run: uv run --locked pytest -q
+      - run: uv run --locked python tools/compare.py
+      - run: uv run --locked python benchmarks/paired/bench.py --self-check
+      - if: runner.os == 'Linux'
+        run: uv build --no-sources
+      - if: runner.os == 'Windows'
+        run: |
+          uv pip install --target .zig ziglang==0.14.1
+          uv run --locked python windows/build.py --zig .zig\ziglang\zig.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive build\LFRX-Windows-x64.zip -DestinationPath "release check"
+          & ".\release check\LFRX\LFRX.exe" --doctor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ".\release check\LFRX\runtime\python.exe" -I -B -X utf8 tests\loopback.py
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LFRX-Windows-x64
+          path: build/LFRX-Windows-x64.zip*
+          if-no-files-found: error
