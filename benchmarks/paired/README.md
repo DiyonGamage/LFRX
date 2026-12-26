@@ -1,6 +1,6 @@
 # OpenCode vs LFRX
 
-A small, paired coding benchmark for OpenCode 2.6.7 and LFRX 1.2.0 on DeepSeek V4.1 Flash Free. Each client requests maximum reasoning. Availability and effective reasoning depend on OpenCode.
+A small, paired coding benchmark for OpenCode 2.6.7 and LFRX 1.2.1 on DeepSeek V4.1 Flash Free. Each client requests maximum reasoning. Availability and effective reasoning depend on OpenCode.
 
 ## Windows
 

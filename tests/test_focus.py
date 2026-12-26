@@ -314,3 +314,25 @@ def test_failed_request_metrics(shell):
     with pytest.raises(opencode.Quota):
         run.solve(generate)
     assert run.metrics[0]["outcome"] == "error" and run.calls == 1
+
+
+def test_local_consent_identifies_both_files(shell, monkeypatch):
+    from lfrx.local import MODEL
+
+    (shell.repo / "ref.py").write_text("note = 1")
+    shell.auto = False
+    prompts = []
+
+    def answer(prompt):
+        prompts.append(prompt)
+        return "y" if len(prompts) == 1 else "n"
+
+    def generate(prompt):
+        pytest.fail("reference sharing declined")
+
+    generate.model = MODEL
+    monkeypatch.setattr(console, "input", answer)
+    with pytest.raises(Stop, match="sharing declined"):
+        Run("change only lib.py", shell, 1, references=["ref.py"]).solve(generate)
+    assert len(prompts) == 2
+    assert all("local Qwen" in p and "OpenCode" not in p for p in prompts)

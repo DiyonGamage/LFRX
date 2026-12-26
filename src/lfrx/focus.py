@@ -162,10 +162,15 @@ class Focus:
         self.original = self.raw
 
     @classmethod
-    def open(cls, root, name, auto):
+    def open(cls, root, name, auto, *, offline=False):
         path = safe_source(root, name)
         if not auto:
-            reply = console.input("  Send the contents of " + printable(name) + " to OpenCode? [y/N]  ")
+            prompt = (
+                f"  Let local Qwen read {printable(name)} on this computer? [y/N]  "
+                if offline
+                else f"  Send the contents of {printable(name)} to OpenCode? [y/N]  "
+            )
+            reply = console.input(prompt)
             if reply.strip().lower() not in ("y", "yes"):
                 raise Stop("Source sharing declined. Use --no-focus to work command by command.")
         raw = load_source(path)
