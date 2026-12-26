@@ -27,19 +27,29 @@ def server(folder):
     threads = str(min(8, max(1, (os.cpu_count() or 4) // 2)))
     source = folder / "prompt.txt"
 
-    def invoke(threads):
+    portable = engine.parent / "portable" / engine.name
+    recovery = False
+
+    def invoke(prompt):
+        # Use the pinned Qwen ChatML template directly in the recovery process.
+        if recovery:
+            prompt = (
+                "<|im_start|>system\nYou are a helpful assistant<|im_end|>\n"
+                f"<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+            )
+        source.write_bytes(prompt.encode("utf-8"))
+        binary = portable if recovery and portable.is_file() else engine
         return subprocess.run(
             [
-                engine,
+                binary,
                 "-m",
-                weights,
+                weights.name if weights.parent == binary.parent else weights,
                 "-f",
                 source,
                 "--offline",
                 "--no-escape",
                 "--no-display-prompt",
-                "--conversation",
-                "--single-turn",
+                *(["--no-conversation"] if recovery else ["--conversation", "--single-turn"]),
                 "--simple-io",
                 "--no-warmup",
                 "--no-context-shift",
@@ -56,7 +66,7 @@ def server(folder):
                 "-tb",
                 threads,
             ],
-            cwd=folder,
+            cwd=binary.parent,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=900,
@@ -64,18 +74,18 @@ def server(folder):
         )
 
     def generate(prompt):
-        nonlocal threads
+        nonlocal threads, recovery
         # Pass the prompt as data, never on the command line or via a shell.
-        source.write_bytes(prompt.encode("utf-8"))
         try:
-            result = invoke(threads)
-            if result.returncode == 0xC0000374 and threads != "1":
+            result = invoke(prompt)
+            if result.returncode in (0xC0000374, 0xC000001D, 0xC0000005) and not recovery:
                 # Discard the crashed worker's entire output. No action has been parsed yet.
+                recovery = True
                 threads = "1"
                 console.print(
                     "  Local engine stopped. Restarting once with one CPU thread.", style=ORANGE
                 )
-                result = invoke(threads)
+                result = invoke(prompt)
         finally:
             source.unlink(missing_ok=True)
         if result.returncode:

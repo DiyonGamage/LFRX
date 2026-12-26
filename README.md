@@ -1,16 +1,16 @@
 # ▰▰ LFRX
 
-**Windows coding agent · offline Qwen or free OpenCode models · v1.2.2**
+**Windows coding agent · offline Qwen or free OpenCode models · v1.2.3**
 
 LFRX runs [mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent) on a real project. Choose **Local AI** to run Qwen2.5 Coder 1.5B on your CPU without an account or API key. **OpenCode Free** prefers DeepSeek V4.1 Flash Free and depends on the provider’s quota. Give LFRX an issue and a command that must pass. When the agent submits, LFRX runs your check. On failure, the agent sees the output and gets another chance within your budget.
 
 **Windows x64** · **MIT** · **Git Bash** · **Portable** · **Per-command approval**
 
-[Windows release](https://github.com/DiyonGamage/LFRX/releases/tag/v1.2.2) · [DeepSeek benchmark evidence](benchmarks/deepseek/) · [Run the paired comparison](benchmarks/paired/)
+[Windows release](https://github.com/DiyonGamage/LFRX/releases/tag/v1.2.3) · [DeepSeek benchmark evidence](benchmarks/deepseek/) · [Run the paired comparison](benchmarks/paired/)
 
 ## Get started on Windows
 
-1. Download the [LFRX Windows x64 ZIP](https://github.com/DiyonGamage/LFRX/releases/download/v1.2.2/LFRX-1.2.2-Windows-x64.zip) (about 1.3 GB including the local model) and extract the **entire folder** to a fresh directory. Keep `runtime` beside `LFRX.exe`. This build is unsigned.
+1. Download the [LFRX Windows x64 ZIP](https://github.com/DiyonGamage/LFRX/releases/download/v1.2.3/LFRX-1.2.3-Windows-x64.zip) (about 1.3 GB including the local model) and extract the **entire folder** to a fresh directory. Keep `runtime` beside `LFRX.exe`. This build is unsigned.
 2. Install [Git for Windows](https://git-scm.com/download/win) if needed. In PowerShell, run `winget install --id Git.Git --exact --source winget` and reopen your terminal.
 3. Double-click **Start LFRX.cmd**. Press **3** to test local AI. When you see `READY`, press **1** for a local task. Press **2** for hosted AI.
 4. Paste the folder of a trusted project, enter the check to run, then describe the change. Alternatively, open PowerShell in the extracted LFRX folder.

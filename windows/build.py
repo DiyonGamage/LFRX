@@ -49,8 +49,22 @@ def bundle_local(runtime, cache):
     local = runtime / "local"
     local.mkdir()
     with zipfile.ZipFile(engine) as archive:
+        shared = {
+            "llama-completion.exe",
+            "llama-completion-impl.dll",
+            "llama.dll",
+            "llama-common.dll",
+            "ggml.dll",
+            "ggml-base.dll",
+            "ggml-cpu-x64.dll",
+            "libomp.dll",
+        }
+        archive.extract("LICENSE-LLVM-OpenMP", local)
+        for name in shared:
+            archive.extract(name, local)
+            archive.extract(name, local / "portable")
         for name in archive.namelist():
-            if name.endswith(".dll") or name in ("llama-completion.exe", "LICENSE-LLVM-OpenMP"):
+            if name.startswith("ggml-cpu-") and name.endswith(".dll") and name not in shared:
                 archive.extract(name, local)
     for name in ("llama.cpp.LICENSE", "Qwen.LICENSE"):
         shutil.copyfile(WINDOWS / name, local / name)

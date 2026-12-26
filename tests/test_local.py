@@ -72,10 +72,17 @@ def test_local_run_report(tmp_path, monkeypatch):
 def test_local_crash_discards_output_and_restarts_once(tmp_path, monkeypatch):
     monkeypatch.setattr(local, "installation", lambda: (tmp_path / "engine", tmp_path / "weights"))
     monkeypatch.setattr(local.os, "cpu_count", lambda: 4)
+    binary = tmp_path / "portable" / "engine"
+    binary.parent.mkdir()
+    binary.touch()
     seen = []
 
     def run(args, **kwargs):
         seen.append(args[args.index("-t") + 1])
+        if len(seen) >= 2:
+            assert args[0] == binary
+            assert "--no-conversation" in args
+            assert "<|im_start|>user" in (tmp_path / "prompt.txt").read_text()
         if len(seen) != 2:
             return SimpleNamespace(returncode=0xC0000374, stdout=b"untrusted partial result")
         return SimpleNamespace(returncode=0, stdout=b"clean answer")
