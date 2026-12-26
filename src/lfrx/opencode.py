@@ -1,18 +1,20 @@
 """OpenCode v2 is only a text transport. There is no agent or session endpoint here."""
 
 import contextlib
+import math
 import os
-import re
 import secrets
 import socket
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import requests
 
-from .common import DIM, MINT, Stop, console, scrub
+from .common import DIM, MINT, ORANGE, Stop, console, scrub
 
 FREE = "deepseek-v4.1-flash-free"
 MODEL = {"id": FREE, "providerID": "opencode", "variant": "max"}
@@ -21,6 +23,41 @@ TEXT_ROUTE = "/api/experimental/generate/text"
 
 class Quota(Stop):
     """Provider declined a request because of rate or usage limits."""
+
+    def __init__(self, message, seconds=None):
+        self.seconds = seconds
+        super().__init__(message)
+
+
+def cooldown(data, response):
+    """Honor both v2 provider metadata and standard Retry-After. Never guess a reset."""
+    delays = []
+    ms = data.get("retryAfterMs")
+    if type(ms) in (int, float) and 0 < ms < 10**15:
+        delays.append(math.ceil(ms / 1000))
+    header = response.headers.get("Retry-After")
+    if isinstance(header, str):
+        try:
+            if header.strip().isascii() and header.strip().isdecimal():
+                seconds = int(header)
+            else:
+                seconds = math.ceil(parsedate_to_datetime(header).timestamp() - time.time())
+            if seconds > 0:
+                delays.append(seconds)
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return max(delays, default=None)
+
+
+def quota_error(data, response):
+    seconds = cooldown(data, response)
+    message = "OpenCode denied free usage (429)."
+    if seconds and seconds <= 365 * 86400:
+        retry = datetime.fromtimestamp(time.time() + seconds, timezone.utc).astimezone()
+        message += f" Retry after {retry:%Y-%m-%d %H:%M:%S %Z} (about {math.ceil(seconds / 60)} min)."
+    else:
+        message += " No usable retry time supplied."
+    return Quota(message, seconds)
 
 
 def find_opencode():
@@ -49,16 +86,14 @@ def zero(value):
     return type(value) in (int, float) and value == 0
 
 
-def check_free(item, name=FREE, *, require_max=True):
+def check_free(item):
     rates = item.get("cost")
     if (
         item.get("providerID") != MODEL["providerID"]
-        or item.get("id") != name
-        or item.get("modelID") != name
+        or item.get("id") != FREE
+        or item.get("modelID") != FREE
         or item.get("enabled") is not True
         or item.get("type", "chat") != "chat"
-        or not isinstance(name, str)
-        or not (name == "big-pickle" or re.fullmatch(r"[a-z0-9][a-z0-9.-]*-free", name))
         or not isinstance(rates, list)
         or not rates
         or any(
@@ -71,15 +106,12 @@ def check_free(item, name=FREE, *, require_max=True):
         )
     ):
         raise Stop("Model disabled or free pricing could not be verified.")
-    if require_max and (
-        not isinstance(item.get("variants"), list)
-        or not any(
-            isinstance(v, dict)
-            and v.get("id") == "max"
-            and isinstance(v.get("settings"), dict)
-            and v["settings"].get("reasoningEffort") == "max"
-            for v in (item.get("variants") or [])
-        )
+    if not isinstance(item.get("variants"), list) or not any(
+        isinstance(v, dict)
+        and v.get("id") == "max"
+        and isinstance(v.get("settings"), dict)
+        and v["settings"].get("reasoningEffort") == "max"
+        for v in (item.get("variants") or [])
     ):
         raise Stop("Max reasoning is unavailable for this model.")
 
@@ -89,30 +121,25 @@ def reply(response):
         data = response.json()
     except ValueError:
         data = None
+    info = data if isinstance(data, dict) else {}
+    status = info.get("status", response.status_code)
+    if response.status_code == 403 or str(status) == "403":
+        raise Stop("OpenCode refused access (403). Free chat is restricted to OpenCode. No retry.")
+    if (
+        response.status_code == 429
+        or str(status) == "429"
+        or info.get("reason") == "rate_limit"
+        or info.get("type") == "provider.free-limit"
+    ):
+        raise quota_error(info, response)
     if not isinstance(data, dict):
-        if response.status_code == 429:
-            raise Quota("OpenCode usage limit reached (429). Try later.") from None
         raise Stop(f"Unexpected OpenCode response (HTTP {response.status_code}). Check OpenCode v2.")
-    if response.status_code != 200 or data.get("_tag") or data.get("type") == "provider.free-limit":
-        status = data.get("status", response.status_code)
-        if (
-            response.status_code == 429
-            or str(status) == "429"
-            or data.get("reason") == "rate_limit"
-            or data.get("type") == "provider.free-limit"
-        ):
-            ms = data.get("retryAfterMs")
-            hint = (
-                f" Retry in about {max(1, round(ms / 60000))} min."
-                if isinstance(ms, (int, float)) and ms > 0
-                else " Try again later."
-            )
-            raise Quota("OpenCode free usage limit reached (429)." + hint + " No paid fallback.")
+    if response.status_code != 200 or data.get("_tag"):
         raise Stop(f"OpenCode error {status} · " + scrub(data.get("message", "Request failed"))[:350])
     return data
 
 
-def free_models(http, base, wanted=None):
+def catalog(http, base):
     """Wait for OpenCode to hydrate the catalog. Never retry a quota response."""
     deadline = time.monotonic() + 90
     while True:
@@ -127,47 +154,18 @@ def free_models(http, base, wanted=None):
             models = []
         if not isinstance(models, list):
             raise Stop("Invalid OpenCode catalog.")
-        choices = {}
         for item in models:
-            if not isinstance(item, dict) or item.get("providerID") != "opencode":
-                continue
-            name = item.get("id")
-            try:
-                check_free(item, name, require_max=False)
+            if (
+                isinstance(item, dict)
+                and item.get("providerID") == "opencode"
+                and item.get("id") == FREE
+            ):
+                check_free(item)
                 budget(item)
-            except Stop:
-                continue
-            choices[name] = item
-        if choices:
-            if wanted and wanted not in choices:
-                raise Stop("Requested free model unavailable. See --catalog or use --local.")
-            return choices
+                return item
         if time.monotonic() >= deadline:
-            raise Stop(
-                "OpenCode did not load any usable free models in 90 seconds. Check your connection or use --local."
-            )
+            raise Stop("DeepSeek V4.1 Flash Free is unavailable after 90 seconds. No fallback.")
         time.sleep(1)
-
-
-def select(choices, name=None):
-    if name:
-        item = choices[name]
-    else:
-        item = choices.get(FREE) or next(iter(choices.values()))
-    ref = {"providerID": "opencode", "id": item["id"]}
-    if item["id"] == FREE:
-        try:
-            check_free(item)
-        except Stop:
-            if name:
-                raise
-        else:
-            ref["variant"] = "max"
-    return item, ref
-
-
-def catalog(http, base):
-    return select(free_models(http, base, FREE), FREE)[0]
 
 
 def generate_text(http, base, ref, prompt, deadline):
@@ -274,24 +272,43 @@ def budget(item):
 
 
 @contextlib.contextmanager
-def server(folder, name=None):
+def server(folder, *, wait=False):
     with private_server(folder) as (http, base):
-        console.print("  Loading free models from OpenCode…", style=DIM)
-        item, ref = select(free_models(http, base, name), name)
-        window = budget(item)
-        console.print(
-            f"  OpenCode / {ref['id']} / {ref.get('variant', 'default')} · zero rates", style=MINT
-        )
+        console.print("  Loading DeepSeek from OpenCode…", style=DIM)
+        window = budget(catalog(http, base))
+        console.print("  OpenCode / " + FREE + " / max · zero rates", style=MINT)
         ready = False
+        retried = False
+        attempts = []
 
         def generate(prompt):
-            nonlocal ready
-            # Approval prompts can outlive the startup window.
-            until = 0 if ready else time.monotonic() + 45
-            text = generate_text(http, base, ref, prompt, until)
-            ready = True
-            return text
+            nonlocal ready, retried
+            while True:
+                deadline = 0 if ready else time.monotonic() + 45
+                try:
+                    text = generate_text(http, base, MODEL, prompt, deadline)
+                except Quota as exc:
+                    attempts.append({"status": 429, "retry_after_seconds": exc.seconds})
+                    if not wait or retried or not exc.seconds or exc.seconds > 7200:
+                        raise
+                    retried = True
+                    console.print("  " + str(exc), style=ORANGE)
+                    console.print(
+                        "  Waiting for one retry. Ctrl+C cancels. No model switch.", style=DIM
+                    )
+                    time.sleep(exc.seconds + 1)
+                    # Availability and price can change while this process is asleep.
+                    if budget(catalog(http, base)) < window:
+                        raise Stop(
+                            "DeepSeek context shrank during the wait. Restart with a smaller task."
+                        )
+                    ready = False
+                    continue
+                ready = True
+                attempts.append({"status": 200})
+                return text
 
-        generate.model = ref
+        generate.model = MODEL.copy()
+        generate.attempts = attempts
         generate.context_window = window
         yield generate

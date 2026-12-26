@@ -316,8 +316,8 @@ def test_failed_request_metrics(shell):
     assert run.metrics[0]["outcome"] == "error" and run.calls == 1
 
 
-def test_local_consent_identifies_both_files(shell, monkeypatch):
-    from lfrx.local import MODEL
+def test_consent_identifies_both_files(shell, monkeypatch):
+    from lfrx.opencode import MODEL
 
     (shell.repo / "ref.py").write_text("note = 1")
     shell.auto = False
@@ -335,4 +335,4 @@ def test_local_consent_identifies_both_files(shell, monkeypatch):
     with pytest.raises(Stop, match="sharing declined"):
         Run("change only lib.py", shell, 1, references=["ref.py"]).solve(generate)
     assert len(prompts) == 2
-    assert all("local Qwen" in p and "OpenCode" not in p for p in prompts)
+    assert all("OpenCode" in p for p in prompts)

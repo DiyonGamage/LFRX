@@ -1,39 +1,24 @@
-LFRX  /  WINDOWS x64
-====================
+LFRX  /  DeepSeek V4.1 Flash Free through OpenCode  /  Windows x64
 
-1. Extract the entire ZIP into a folder you trust. Leave runtime next to LFRX.exe.
-2. Install Git for Windows if needed. Restart your terminal afterward.
+1. Extract everything into a fresh folder. Keep runtime beside LFRX.exe.
+2. Install Git for Windows and reopen your terminal if needed.
    winget install --id Git.Git --exact --source winget
-3. Double-click Start LFRX.cmd. Press 3 to test local AI. Expect READY.
-4. Press 1 to work locally using the bundled Qwen Coder 1.5B model.
-   Press 2 to use OpenCode Free with DeepSeek preferred.
-   Paste your project folder, then enter a verification command and task.
-   Or open this folder in PowerShell and run
+3. Double-click Start LFRX.cmd. Use 1 for a real mini-SWE-agent edit test.
+   The test sends a tiny example to OpenCode. No project code is needed.
+   Only Verified means the model returned the correct edit.
+4. Choose 2 for a project. Review every proposed command and edit.
 
-   .\LFRX.exe --local --check
-   .\LFRX.exe --local --interactive
-   .\LFRX.exe --doctor
-   .\LFRX.exe --catalog
-   .\LFRX.exe --check
-   .\LFRX.exe -C C:\src\project "Fix the failing test" --verify "npm test"
+Only opencode/deepseek-v4.1-flash-free with max reasoning is allowed.
+OpenCode decides eligibility and quota. Free chat is limited to OpenCode.
+The integration uses OpenCode's experimental text endpoint. Access can fail.
+There is no local model, paid route or automatic model switch.
 
---doctor checks local dependencies. --catalog checks availability and pricing.
---check uses one live request. Add --ecc for a baseline and model review.
-Use --focus src/file.py with --verify to edit one file and inspect its diff.
-Repeat --verify to require several checks. See README.md for examples.
-Bring the tools for your project (e.g. Node for npm or Python for pytest).
-Use your regular OpenCode account and limits. For HTTP 429 choose 1 or wait.
-DeepSeek availability, free access and max reasoning depend on OpenCode.
+429 means OpenCode has limited usage. Menu options 1 and 2 wait once if
+the service supplies a delay of up to two hours. Ctrl+C cancels.
+403 means access denied. Waiting for quota will not fix a 403.
 
-Review each command. Commands run as your user on this computer.
-Hosted mode sends the task, selected files and command output to OpenCode.
-Local AI runs on your CPU. Approved commands can still access the network.
-Use a clean branch and inspect the resulting changes before keeping them.
-Read README.md and SECURITY.md for usage, privacy and troubleshooting.
+For an immediate result without waiting, run in PowerShell
+   .\LFRX.exe --test-agent --report "$env:TEMP\LFRX-DeepSeek-$PID.json"
 
-runtime/local includes Qwen2.5 Coder (Apache 2.0), llama.cpp (MIT),
-LLVM OpenMP and their licenses.
-Bundled software includes CPython (runtime/LICENSE.txt), OpenCode
-(OpenCode.LICENSE), mini-SWE-agent and other Python packages (license
-files and metadata under runtime/Lib/site-packages). LFRX uses the MIT
-license. This independent build is unsigned.
+LFRX runs commands as your Windows user. OpenCode receives task details,
+selected files and command output. See SECURITY.md. The build is unsigned.

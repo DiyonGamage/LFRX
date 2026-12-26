@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from . import __version__, local, opencode, report, worktree
+from . import __version__, opencode, report, worktree
 from .common import DIM, MINT, ORANGE, Stop, console, heading, scrub
 from .runner import Run
 from .shell import Shell, find_bash, run_command
@@ -24,14 +24,16 @@ def source_path(value):
 def parser():
     app = argparse.ArgumentParser(
         prog="lfrx",
-        description="Run mini-SWE-agent on a repository with free OpenCode models or offline Qwen.",
+        description="Run mini-SWE-agent on a repository with DeepSeek V4.1 Flash Free via OpenCode.",
     )
-    provider = app.add_mutually_exclusive_group()
-    provider.add_argument(
-        "--local", action="store_true", help="use bundled Qwen on CPU without a cloud account"
+    app.add_argument(
+        "--model",
+        choices=[opencode.FREE],
+        default=opencode.FREE,
+        help="only DeepSeek Flash Free is supported",
     )
-    provider.add_argument(
-        "--model", type=source_path, metavar="ID", help="pin a free OpenCode model from --catalog"
+    app.add_argument(
+        "--wait", action="store_true", help="on 429 wait up to 2 hours for one provider-timed retry"
     )
     app.add_argument("task", nargs="?", help="issue or change request")
     app.add_argument(
@@ -103,6 +105,11 @@ def parser():
         action="store_true",
         help="inspect pricing, max reasoning and context without inference",
     )
+    group.add_argument(
+        "--test-agent",
+        action="store_true",
+        help="run one real mini-SWE-agent edit in a temporary folder",
+    )
     group.add_argument("--check", action="store_true", help="make one live request to the free model")
     app.add_argument(
         "--verify",
@@ -148,36 +155,22 @@ def diagnose(bash, root):
 
 
 def connect(args, root):
-    if args.local:
-        return local.server(root)
-    if args.model:
-        return opencode.server(root, args.model)
-    return opencode.server(root)
+    return opencode.server(root, wait=True) if args.wait else opencode.server(root)
 
 
 def execute(args, root):
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        raise Stop("Repository directory does not exist.")
-    heading(
-        f"v{__version__}     mini-SWE-agent",
-        "Local Qwen2.5 Coder 1.5B   /   CPU   /   offline inference"
-        if args.local
-        else "OpenCode   /   free models only   /   " + scrub(args.model or "DeepSeek preferred"),
-    )
+    heading(f"v{__version__}     mini-SWE-agent", "OpenCode   /   DeepSeek V4.1 Flash Free   /   max")
     if args.doctor:
         diagnose(find_bash(), root)
         return 0
     if args.catalog:
         with opencode.private_server(root) as (http, base):
-            for name, item in opencode.free_models(http, base, args.model).items():
-                _, ref = opencode.select({name: item})
-                variant = ref.get("variant", "default")
-                console.print(
-                    f"  {name}   ·   zero rates   ·   {variant}   ·   budget {opencode.budget(item):,}",
-                    style=MINT,
-                )
-            console.print("  Inference skipped. Use --check to test access.", style=DIM)
+            item = opencode.catalog(http, base)
+            console.print(
+                f"  {opencode.FREE}   ·   zero rates   ·   max   ·   budget {opencode.budget(item):,}",
+                style=MINT,
+            )
+            console.print("  Inference skipped. Use --test-agent to test a real edit.", style=DIM)
         return 0
     if args.check:
         with connect(args, root) as generate:
@@ -187,6 +180,22 @@ def execute(args, root):
             console.print("  ✓  Live response received   ·   READY", style=MINT)
         return 0
     bash = find_bash()
+    if args.test_agent:
+        # The live check may only edit this temporary
+        # file and compare text with a fixed Bash expression, never run generated code.
+        repo = root / "fixture"
+        repo.mkdir()
+        (repo / "calc.py").write_bytes(b"def add(a, b):\n    return a - b\n")
+        fixed = r"""[[ $(<calc.py) == $'def add(a, b):\n    return a + b' ]]"""
+        args.repo = repo
+        args.auto = True
+        args.focus = "calc.py"
+        args.steps = 1
+        args.verify = [fixed]
+        args.task = "Fix add(a, b) to compute the sum of its arguments. Preserve formatting. Change only the minus operator to plus."
+    repo = args.repo.resolve()
+    if not repo.is_dir():
+        raise Stop("Repository directory does not exist.")
     if args.interactive:
         if not sys.stdin.isatty():
             raise Stop("Interactive mode requires a terminal.")
@@ -213,9 +222,7 @@ def execute(args, root):
         style=ORANGE if args.auto else DIM,
     )
     console.print(
-        "  Inference runs locally. Approved commands can still access the network."
-        if args.local
-        else "  Commands run here. OpenCode receives the task, selected source and command output.",
+        "  Commands run here. OpenCode receives the task, selected source and command output.",
         style=DIM,
     )
     if not args.auto and not sys.stdin.isatty():
@@ -272,11 +279,26 @@ def main(argv=None):
     app = parser()
     args = app.parse_args(argv)
     if args.task is not None and (
-        args.task_file or args.doctor or args.catalog or args.check or args.interactive
+        args.task_file
+        or args.doctor
+        or args.catalog
+        or args.check
+        or args.test_agent
+        or args.interactive
     ):
         app.error("choose a single task, --task-file, --doctor, --catalog or --check")
-    if args.local and (args.catalog or args.doctor):
-        app.error("use --local --check to test local inference")
+    if args.test_agent and (
+        args.worktree
+        or args.verify
+        or args.focus is not None
+        or args.references
+        or args.protect
+        or args.baseline
+        or args.ecc
+    ):
+        app.error("--test-agent uses an isolated fixture and a fixed check")
+    if args.wait and (args.doctor or args.catalog):
+        app.error("--wait needs an inference request")
     if len(args.references) > 4:
         app.error("use --include for up to four related source files")
     if args.interactive and args.auto:
@@ -299,9 +321,8 @@ def main(argv=None):
         return 130
     except opencode.Quota as exc:
         console.print("  " + scrub(exc), style=ORANGE)
-        console.print(
-            "  Run LFRX.exe --local or choose Local AI in Start LFRX.cmd to work offline.", style=MINT
-        )
+        if not args.wait and exc.seconds and exc.seconds <= 7200:
+            console.print("  Use --wait for one timed retry. No fallback is enabled.", style=DIM)
         return 3
     except (
         Stop,

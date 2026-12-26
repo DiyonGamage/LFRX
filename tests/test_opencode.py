@@ -160,7 +160,7 @@ def test_free_discovery_recovers_timeout_empty_and_unavailable(monkeypatch):
     http = Mock()
     http.get.side_effect = [requests.Timeout(), response(503), response(data=[]), response(data=[FREE])]
     monkeypatch.setattr(oc.time, "sleep", lambda _: None)
-    assert oc.free_models(http, "base") == {oc.FREE: FREE}
+    assert oc.catalog(http, "base") == FREE
     assert http.get.call_count == 4
     http.post.assert_not_called()
 
@@ -170,50 +170,116 @@ def test_free_discovery_bound(monkeypatch):
     http.get.return_value = response(data=[])
     monkeypatch.setattr(oc.time, "monotonic", iter([0, 1, 91]).__next__)
     with pytest.raises(Stop, match="90 seconds"):
-        oc.free_models(http, "base")
-
-
-def test_alternates_strict_selection_and_pricing():
-    http = Mock()
-    other = FREE | dict(id="other-free", modelID="other-free", variants=[])
-    paid = other | dict(id="paid-free", modelID="paid-free", cost=[{"input": 0, "output": 3}])
-    disabled = FREE | dict(enabled=False)
-    http.get.return_value = response(data=[paid, disabled, other])
-    choices = oc.free_models(http, "base")
-    assert list(choices) == ["other-free"]
-    assert oc.select(choices)[1] == {"id": "other-free", "providerID": "opencode"}
-    assert oc.select({**choices, oc.FREE: FREE})[1] == oc.MODEL
-    with pytest.raises(Stop, match="unavailable"):
-        oc.free_models(http, "base", oc.FREE)
-    with pytest.raises(Stop, match="unavailable"):
-        oc.free_models(http, "base", "paid-free")
-
-
-def test_auto_uses_default_if_max_removed():
-    choices = {oc.FREE: FREE | dict(variants=[])}
-    assert "variant" not in oc.select(choices)[1]
-    with pytest.raises(Stop, match="Max"):
-        oc.select(choices, oc.FREE)
+        oc.catalog(http, "base")
 
 
 def test_catalog_never_retries_quota():
     http = Mock()
     http.get.return_value = response(429, retryAfterMs=90000)
     with pytest.raises(oc.Quota):
-        oc.free_models(http, "base")
+        oc.catalog(http, "base")
     assert http.get.call_count == 1
 
 
-def test_pinned_generator_does_not_switch_models_on_quota(monkeypatch):
+@pytest.fixture
+def service(monkeypatch):
     import contextlib
 
     http = Mock()
-    http.get.return_value = response(data=[FREE, FREE | dict(id="mimo-free", modelID="mimo-free")])
-    http.post.return_value = response(200, type="provider.free-limit", status=429)
+    http.get.return_value = response(data=[FREE])
     monkeypatch.setattr(oc, "private_server", lambda _: contextlib.nullcontext((http, "base")))
-    with oc.server(None, "mimo-free") as generate:
-        with pytest.raises(oc.Quota):
-            generate("hi")
-        assert generate.model == {"id": "mimo-free", "providerID": "opencode"}
-        assert http.post.call_args.kwargs["json"]["model"] == generate.model
-        assert http.post.call_count == 1
+    return http
+
+
+def test_strict_deepseek(service, monkeypatch):
+    other = FREE | dict(id="another-free", modelID="another-free")
+    service.get.return_value = response(data=[other, FREE | dict(variants=[])])
+    with pytest.raises(Stop, match="Max"):
+        with oc.server(None):
+            pytest.fail()
+    service.post.assert_not_called()
+
+
+def test_retry_real_shape_and_no_double_action(service, monkeypatch, tmp_path):
+    import json
+
+    from lfrx import cli
+
+    wait = Mock()
+    monkeypatch.setattr(oc, "time", Mock(wraps=time, sleep=wait))
+    service.post.side_effect = [
+        response(
+            502, _tag="ProviderRequestError", reason="rate_limit", status=429, retryAfterMs=4015000
+        ),
+        response(data={"text": "```python\ndef add(a, b):\n    return a + b\n```"}),
+    ]
+    path = tmp_path / "live.json"
+    assert cli.main(["--test-agent", "--wait", "--report", str(path)]) == 0
+    record = json.loads(path.read_text())
+    assert record["model"] == oc.MODEL and record["status"] == "Verified"
+    assert record["edits"] == record["calls"] == 1
+    assert record["provider_attempts"] == [
+        {"status": 429, "retry_after_seconds": 4015},
+        {"status": 200},
+    ]
+    wait.assert_called_once_with(4016)
+    assert service.get.call_count == service.post.call_count == 2
+    first, second = service.post.call_args_list
+    assert first == second and first.kwargs["json"]["model"] == oc.MODEL
+
+
+@pytest.mark.parametrize("ms,count", [(100, 2), (0, 1), (7200001, 1), (None, 1), (True, 1), ("bad", 1)])
+def test_retry_bounded(service, monkeypatch, ms, count):
+    monkeypatch.setattr(oc.time, "sleep", lambda _: None)
+    service.post.return_value = response(429, retryAfterMs=ms)
+    with oc.server(None, wait=True) as generate, pytest.raises(oc.Quota):
+        generate("x")
+    assert service.post.call_count == count
+
+
+def test_no_retry_on_refusal(service):
+    service.post.return_value = response(502, _tag="ProviderRequestError", status=403, retryAfterMs=50)
+    with oc.server(None, wait=True) as generate, pytest.raises(Stop, match="403"):
+        generate("a")
+    assert service.post.call_count == 1
+
+
+def test_recheck_before_retry(service, monkeypatch):
+    monkeypatch.setattr(oc.time, "sleep", lambda _: None)
+    service.get.side_effect = [response(data=[FREE]), response(data=[FREE | dict(enabled=False)])]
+    service.post.return_value = response(429, retryAfterMs=1000)
+    with oc.server(None, wait=True) as generate, pytest.raises(Stop, match="disabled"):
+        generate("a")
+    assert service.post.call_count == 1
+
+
+def test_header_and_body_delays():
+    r = response(429, retryAfterMs=1234)
+    r.headers = {"Retry-After": "4"}
+    with pytest.raises(oc.Quota) as error:
+        oc.reply(r)
+    assert error.value.seconds == 4
+    r.headers = {"Retry-After": "invalid"}
+    assert oc.cooldown({"retryAfterMs": 1234}, r) == 2
+
+
+def test_test_agent_isolated(tmp_path, service):
+    from lfrx import cli
+
+    with pytest.raises(SystemExit):
+        cli.main(["--test-agent", "--verify", "exit 0"])
+    service.post.return_value = response(
+        data={"text": "```python\ndef add(a, b):\n    return 123\n```"}
+    )
+    assert cli.main(["--test-agent", "-C", str(tmp_path)]) != 0
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "argv", [["--local"], ["--model", "other-free"], ["--model", "deepseek-v4.1-flash"]]
+)
+def test_cli_pinned(argv):
+    from lfrx import cli
+
+    with pytest.raises(SystemExit):
+        cli.main(argv)

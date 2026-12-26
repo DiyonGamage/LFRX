@@ -31,14 +31,6 @@ jobs:
           Expand-Archive build\LFRX-Windows-x64.zip -DestinationPath "release check"
           & ".\release check\LFRX\LFRX.exe" --doctor
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ".\release check\LFRX\LFRX.exe" --local --check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ".\release check\LFRX\runtime\python.exe" -I -B -X utf8 tests\offline_recovery.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Path "local demo"
-          @("def add(a, b):", "    return a - b") | Set-Content -Encoding utf8 "local demo\calc.py"
-          & ".\release check\LFRX\LFRX.exe" --local --auto -C "local demo" --steps 3 --focus calc.py --verify "grep -Fq 'return a + b' calc.py" "Fix add(a, b) so it returns the sum of both numbers."
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ".\release check\LFRX\runtime\python.exe" -I -B -X utf8 tests\loopback.py
       - if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v4
